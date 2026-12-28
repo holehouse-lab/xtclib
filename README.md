@@ -5,29 +5,21 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/xtclib)](https://pypi.org/project/xtclib/)
 [![License: LGPL v2.1+](https://img.shields.io/badge/License-LGPL_v2.1+-blue.svg)](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)
 
-A fast, standalone Python library for reading and writing
-[GROMACS XTC](https://manual.gromacs.org/current/reference-manual/file-formats.html#xtc)
-trajectory files.  The coordinate compression and decompression are
-implemented in C and wrapped with Cython, giving performance close to
-the native GROMACS routines while requiring **only NumPy** at runtime.
+A fast, standalone Python library for reading and writing [GROMACS XTC](https://manual.gromacs.org/current/reference-manual/file-formats.html#xtc) trajectory files.  Coordinate compression and decompression are implemented in C and wrapped with Cython, giving performance close to native GROMACS routines while requiring **only NumPy** at runtime.
 
 ## Why make this?
 
-This package was written so we have a simple, stand-alone and low-dependency reference implementation of the XTC library for reading/writing XTC files. In many cases, we work with XTC files and do not need the dependency overhead of large packages which themselves often come with large dependency overheads, so having a reference and lightweight implementation felt like a good idea for improved modularity across our ecosystem. The use case here is specifically where reading/writing XTC files is necessary, but we want to avoid installing mdtraj, mdanalysis, gromacs etc. YMMC in terms of how often this is an issue, of course.
+This package was written to provide a simple, stand-alone, low-dependency reference implementation of the XTC library for reading/writing XTC files. In many cases, we work with XTC files and don't need the dependency overhead of large packages, which often come with their own dependencies, so a lightweight reference implementation felt like a good idea for improved modularity across our ecosystem. The use case here is specifically where reading/writing XTC files is necessary, but we want to avoid installing MDTraj, MDAnalysis, GROMACS, etc. YMMMV in terms of how often this is an issue, of course.
 
 This also removes the need for any kind of topology file to read/write an XTC file - we may in the future OPTIONALLY add this in as a .pdb file to provide a simple objective oriented interface but having separate and independent XTC read/write power is a core basal interface we want access to directly.
 
 ## Features
 
-- **Read** XTC files frame-by-frame (iterator) or all-at-once into NumPy
-  arrays.
+- **Read** XTC files frame-by-frame (iterator) or all-at-once into NumPy arrays.
 - **Write** XTC files with full compression, producing output that is bit-identical to GROMACS (see [Compatibility](#compatibility) for the one exception).
-- **Zero runtime dependencies** beyond NumPy — no GROMACS installation,
-  no MDTraj, no MDAnalysis required.
-- Handles both small systems (intrinsically disordered proteins) and
-  large solvated systems (50 k+ atoms) correctly.
-- Pure-C compression core with Cython bindings — no external shared
-  libraries to manage.
+- **Zero runtime dependencies** beyond NumPy — no GROMACS installation, no MDTraj, no MDAnalysis required.
+- Handles both small systems (intrinsically disordered proteins) and large solvated systems (50 k+ atoms) correctly.
+- Pure-C compression core with Cython bindings — no external shared libraries to manage.
 
 ## Installation
 
@@ -51,8 +43,7 @@ cd xtclib
 pip install -e .
 ```
 
-Build requirements (`setuptools`, `Cython`, `numpy`) are declared in
-`pyproject.toml` and installed automatically during the build.
+Build requirements (`setuptools`, `Cython`, `numpy`) are declared in `pyproject.toml` and installed automatically during the build.
 
 ## Quick start
 
@@ -166,29 +157,19 @@ XTC files don't have a checksum, so if a file is damaged in a way that still loo
 
 The XTC format uses a lossy compression scheme for 3-D coordinates:
 
-1. **Float → integer**: each coordinate is multiplied by a precision
-   factor (default 1000) and rounded to the nearest integer.  This
-   gives ~0.001 nm (1 pm) resolution.
-
-2. **Full-range encoding**: each atom's integer coordinates are encoded
-   relative to the bounding box (`minint`/`maxint`) using a
-   mixed-radix bit-packing scheme.
-
-3. **Run-length delta encoding**: consecutive atoms whose inter-atom
-   distances are "small" are encoded as differences from the previous
-   atom, using a smaller bit range.  The small range adapts up or down
-   across the trajectory to track typical bond lengths.
-
-4. **Water optimisation**: within small-delta runs, the first two atoms
-   are swapped (O-H → H-O order) to make the deltas even smaller
-   for water molecules.  This is reversed transparently on reading.
+1. **Float → integer**: each coordinate is multiplied by a precision factor (default 1000) and rounded to the nearest integer.  This gives ~0.001 nm (1 pm) resolution.
+   
+2. **Full-range encoding**: each atom's integer coordinates are encoded relative to the bounding box (`minint`/`maxint`) using a mixed-radix bit-packing scheme.
+   
+3. **Run-length delta encoding**: consecutive atoms whose inter-atom distances are "small" are encoded as differences from the previous atom, using a smaller bit range.  The small range adapts up or down across the trajectory to track typical bond lengths.
+   
+4. **Water optimization: within small-delta runs, the first two atoms are swapped (O-H → H-O order) to make the deltas even smaller for water molecules.  This is reversed transparently on reading.
 
 The result is typically around **3× smaller** than raw float arrays. For the two example files it's 3.3× (solvated lysozyme) and 2.5× (synuclein).
 
 ## Precision and lossy encoding
 
-XTC is a **lossy** format.  The maximum per-coordinate rounding error is
-`0.5 / precision` nm:
+XTC is a **lossy** format.  The maximum per-coordinate rounding error is`0.5 / precision` nm:
 
 | Precision | Max error (nm) | Max error (Å) |
 |---|---|---|
@@ -196,10 +177,7 @@ XTC is a **lossy** format.  The maximum per-coordinate rounding error is
 | 10000 | 0.00005 | 0.0005 |
 | 100 | 0.005 | 0.05 |
 
-When reading a file that was written with a given precision, `read_xtc`
-returns the **exact** integer-reconstructed values — there is no
-additional loss on read.  A `read → write → read` round-trip with the
-same precision produces bit-identical coordinate arrays.
+When reading a file that was written with a given precision, `read_xtc` returns the **exact** integer-reconstructed values — there is no additional loss on read.  A `read → write → read` round-trip with the same precision produces bit-identical coordinate arrays.
 
 ## Compatibility
 
@@ -214,12 +192,11 @@ This has been validated by round-trip testing: files written by `xtclib` give id
 
 The files themselves are also byte-identical to the ones GROMACS writes, as long as at least one pair of consecutive atoms is within about 8 nm at a precision of 1000 (or 0.8 nm at 1e4, 0.08 nm at 1e5, and so on). Beyond that the GROMACS encoder can overflow, and what it writes depends on how it was compiled. The coordinates are still the same either way.
 
-**Files with 9 or fewer atoms:** `xtclib` 0.1.3 and earlier wrote these incorrectly, so nothing else could read them, and it couldn't read valid ones either. If you've got any of these files, you'll need to write them again.
+> **WARNING [2026-12-27]: Files with 9 or fewer atoms:** `xtclib` 0.1.3 and earlier wrote these incorrectly, so nothing else could read them, and it couldn't read valid ones either. If you have any of these files, you'll need to rewrite them.
 
 ## System size limits
 
-`xtclib` uses the classic XTC format (magic number 1995) with 32-bit
-frame sizes, which imposes the following limits:
+`xtclib` uses the classic XTC format (magic number 1995) with 32-bit frame sizes, which imposes the following limits:
 
 | Quantity | Limit |
 |---|---|
@@ -271,5 +248,4 @@ The test suite validates:
 
 ## License
 
-The C compression algorithm is based on the XTC specification as
-implemented in GROMACS (LGPL-2.1+). 
+The C compression algorithm is based on the XTC specification as implemented in GROMACS (LGPL-2.1+). 
