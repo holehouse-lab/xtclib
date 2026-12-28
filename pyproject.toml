@@ -79,6 +79,11 @@ test-requires = ["pytest"]
 # Clearing pythonpath makes this test the wheel, and not the source code
 test-command = "pytest -o pythonpath= {project}/tests"
 
+[tool.cibuildwheel.macos]
+# Build for both kinds of Mac on one machine. An Intel Mac can't run the arm64
+# wheels, so test those on an Apple Silicon Mac (see release_protocol.md)
+archs = ["x86_64", "arm64"]
+
 [tool.versioningit]
 default-version = "0.1.0+unknown"
 

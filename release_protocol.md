@@ -6,7 +6,7 @@ How to put a new version of `xtclib` on PyPI, so that `pip install xtclib` works
 
 `xtclib` contains compiled C code, so it needs a separate prebuilt file (a "wheel") for every combination of operating system, processor, and Python version. `uv build` only makes one for the computer you run it on, and those often don't work on other people's computers.
 
-So, we get GitHub to do it. When you push a version tag, GitHub builds and tests all the wheels on its own macOS and Linux machines, then bundles them for you to download. You then upload that bundle to PyPI yourself. **Nothing gets published until you run `uv publish`.**
+So, we get GitHub to do it. When you push a version tag, GitHub builds all the wheels on its own macOS and Linux machines, tests them, and then bundles them for you to download. The exception is the Apple Silicon wheels, which GitHub builds but doesn't test, so you do that on your own Mac. You then upload that bundle to PyPI yourself. **Nothing gets published until you run `uv publish`.**
 
 ## Making a release
 
@@ -27,7 +27,7 @@ You don't need to set the version number anywhere, because it comes from the git
 
 1. Go to the [Build wheels page](https://github.com/holehouse-lab/xtclib/actions/workflows/wheels.yml). You can also get there from the repo on GitHub by clicking the **Actions** tab, and then **Build wheels** on the left.
 2. Click **Run workflow** on the right, and then the green **Run workflow** button.
-3. Wait for it to finish. A green tick means that every wheel was built and passed the tests.
+3. Wait for it to finish. A green tick means that every wheel was built, and that all of them except the Apple Silicon ones passed the tests.
 
 This builds everything without making a release. It's worth doing because a mistake is easier to fix before there's a tag.
 
@@ -65,9 +65,27 @@ ls pypi-files
 
 There should be 29 files, and they should all have the right version number: 28 ending in `.whl` (7 Python versions, on 2 operating systems, with 2 types of processor) and 1 ending in `.tar.gz` (the source code).
 
-### 5. Upload them to PyPI
+### 5. Test the Apple Silicon version
+
+GitHub often runs out of Apple Silicon machines, so we build those wheels on an Intel Mac, which can't run them. That means you need to test them on an Apple Silicon Mac before you upload anything:
 
 ```bash
+# install the new wheel somewhere clean
+cd ~/Downloads
+uv venv /tmp/xtclib_test
+uv pip install --python /tmp/xtclib_test/bin/python --find-links pypi-files --only-binary xtclib "xtclib==X.Y.Z" pytest
+
+# test the wheel, and not the source code
+cd /path/to/your/copy/of/xtclib
+/tmp/xtclib_test/bin/pytest -o pythonpath= tests
+```
+
+This tests one version of Python. To try another, add e.g. `--python 3.10` to the `uv venv` line.
+
+### 6. Upload them to PyPI
+
+```bash
+cd ~/Downloads
 uv publish --dry-run pypi-files/*   # checks the files, but doesn't upload anything
 uv publish pypi-files/*             # the real thing
 ```
@@ -77,7 +95,7 @@ If it asks you to log in, the username is `__token__` and the password is your P
 - **You can't undo this.** PyPI never lets you upload the same version twice, even if you delete it, so any fix needs a new version number.
 - **Always include `pypi-files/*`.** On its own, `uv publish` uploads whatever's in the `dist` folder, which is usually old builds from your own computer.
 
-### 6. Check that it worked
+### 7. Check that it worked
 
 Install it somewhere clean. `--only-binary` makes this fail if there isn't a prebuilt version for your computer, instead of quietly building one from source.
 

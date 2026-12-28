@@ -20,7 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        # The Intel Mac builds the Apple Silicon wheels too, because GitHub often
+        # doesn't have enough Apple Silicon machines, and then the whole run fails
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel]
     steps:
       - uses: actions/checkout@v7
         with:
