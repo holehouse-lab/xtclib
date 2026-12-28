@@ -100,6 +100,7 @@ If it asks you to log in, the username is `__token__` and the password is your P
 Install it somewhere clean. `--only-binary` makes this fail if there isn't a prebuilt version for your computer, instead of quietly building one from source.
 
 ```bash
+cd /tmp   # don't run this from the xtclib folder, or Python uses the source code there instead
 uv venv /tmp/xtclib_check
 uv pip install --python /tmp/xtclib_check/bin/python --only-binary xtclib "xtclib==X.Y.Z"
 /tmp/xtclib_check/bin/python -c "import xtclib; print(xtclib.__version__)"
