@@ -248,6 +248,23 @@ The test suite validates:
 - Rounding that matches GROMACS at high precision
 - Clear errors for invalid arguments, and for truncated or corrupt files
 
+## Workflow
+
+The prebuilt versions on PyPI are made by GitHub Actions, using `.github/workflows/wheels.yml`. It runs whenever a version tag (e.g. `v0.1.4`) is pushed, and builds everything on three types of machine:
+
+| Machine | What it builds | Tested there? |
+|---|---|---|
+| Linux (x86-64) | Linux x86-64 wheels, and the source package | Wheels only |
+| Linux (ARM) | Linux ARM wheels | Yes |
+| macOS (Intel) | macOS Intel wheels | Yes |
+| macOS (Intel) | macOS Apple Silicon wheels | **No** |
+
+**Why are the Apple Silicon wheels built on an Intel Mac?** It's a workaround. GitHub doesn't have enough Apple Silicon machines, so in December 2026 our Apple Silicon job kept being cancelled after 15 minutes without ever starting, and that stopped the whole release. [Other projects have the same problem](https://github.com/actions/runner-images/issues/15291). Intel Macs are much easier to get, and Apple's compiler can build for both types of processor.
+
+The downside is that an Intel Mac can't run Apple Silicon code, so GitHub can't test those wheels. Instead, we test them by hand on an Apple Silicon Mac before each release. The steps are in [`release_protocol.md`](https://github.com/holehouse-lab/xtclib/blob/main/release_protocol.md).
+
+**To undo this** once GitHub has enough machines, add `macos-15` to the `os` list in `wheels.yml`, and delete the `[tool.cibuildwheel.macos]` section from `pyproject.toml`. Each type of Mac then builds and tests its own wheels.
+
 ## License
 
 The C compression algorithm is based on the XTC specification as implemented in GROMACS (LGPL-2.1+). 
