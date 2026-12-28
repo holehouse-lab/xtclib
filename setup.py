@@ -18,11 +18,11 @@ extensions = [
 setup(
     name="xtclib",
     packages=["xtclib"],
-    ext_modules=cythonize(extensions, compiler_directives={
+    # The generated C only compiles with NumPy versions like the one it was made
+    # with, so always make it again instead of reusing a copy from another build
+    ext_modules=cythonize(extensions, force=True, compiler_directives={
         "boundscheck": False,
         "wraparound": False,
         "cdivision": True,
     }),
-    install_requires=["numpy"],
-    python_requires=">=3.8",
 )

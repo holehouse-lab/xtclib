@@ -1,0 +1,84 @@
+# Builds and tests everything that goes on PyPI: wheels for macOS and Linux
+# (Intel and ARM), plus the source package. It doesn't upload anything to PyPI.
+#
+# To make a release:
+#   1. Push a version tag, e.g. `git tag v0.1.4` and then `git push origin v0.1.4`
+#   2. Wait for this to finish, then download "pypi-files" from the run's page
+#   3. Unzip it and run `uv publish pypi-files/*`
+#
+# To try it without making a release, use "Run workflow" on the Actions page.
+name: Build wheels
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Wheels (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version number comes from the git tags
+          persist-credentials: false
+      # Settings are in pyproject.toml, under [tool.cibuildwheel]
+      - uses: pypa/cibuildwheel@v4.4.0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: Source package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version number comes from the git tags
+          persist-credentials: false
+      - run: pipx run build --sdist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  collect:
+    name: Collect files for PyPI
+    needs: [wheels, sdist]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+      - name: Check that every file has the right version
+        run: |
+          ls -l dist
+          version=$(ls dist | sed 's/\.tar\.gz$//' | cut -d- -f2 | sort -u)
+          echo "Version: $version"
+          if [ "$(echo "$version" | wc -l)" -ne 1 ]; then
+            echo "::error::The files don't all have the same version"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The version doesn't match the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - run: pipx run twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pypi-files
+          path: dist/*
+          if-no-files-found: error

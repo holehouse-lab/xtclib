@@ -15,12 +15,15 @@
 - Writing very wide systems can't overflow the output buffer, and frames with more than about 179 million atoms now work.
 - Looping over the same `XTCReader` twice at once no longer mixes up the frames.
 - `read_all()` always returns every frame, even if you've already iterated over some of them.
+- You can now build for several Python versions from the same folder. This used to fail if they needed different versions of NumPy (e.g. 3.12 and then 3.10).
 
 ### Changed
 
+- `pip install xtclib` now downloads a prebuilt version on macOS and Linux for Python 3.9 to 3.15, so you don't need a compiler. Before this, the only one was for Python 3.12 on macOS 26.
 - `write_xtc()` checks all of its input before it opens the output file, so a mistake won't wipe out a file you already have.
 - `write_xtc()` raises a `ValueError` if `time`, `step` or `box` doesn't match the number of frames, if a `step` isn't a whole number that fits in 32 bits, if `precision` isn't positive and finite, or if there are no frames or atoms.
 - Truncated files and corrupt coordinate data raise an `IOError`. Some of these used to raise a `struct.error` or `RuntimeError`. You still get a `ValueError` if the magic number is wrong or a frame's two atom counts don't match.
+- Python 3.9 or later is now required, because the build tools need it.
 - Reading and writing are about a third slower because of the extra checks (110 ms to read and 131 ms to write 101 frames of 50,949 atoms).
 
 ### Documentation and tests

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel", "versioningit~=3.0", "Cython>=3.0", "numpy>=1.20"]
+requires = ["setuptools>=77.0.3", "wheel", "versioningit~=3.0", "Cython>=3.0", "numpy>=1.20"]
 build-backend = "setuptools.build_meta"
 
 # https://packaging.python.org/en/latest/specifications/declaring-project-metadata/
@@ -11,28 +11,29 @@ readme = "README.md"
 authors = [
     { name = "Alex S. Holehouse", email = "alex.holehouse@wustl.edu" },
 ]
-license = { text = "LGPL-2.1-or-later" }
+license = "LGPL-2.1-or-later"
 
 # https://pypi.org/classifiers/
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU Lesser General Public License v2 or later (LGPLv2+)",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: C",
     "Programming Language :: Cython",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Topic :: Scientific/Engineering :: Chemistry",
 ]
 
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 
 dependencies = [
     "numpy>=1.20",
@@ -68,6 +69,15 @@ xtclib = [
 testpaths = ["tests"]
 # Test this copy of the code, even if another version of xtclib is installed
 pythonpath = ["."]
+
+# Prebuilt wheels for PyPI, which are built by .github/workflows/wheels.yml
+[tool.cibuildwheel]
+archs = ["auto64"]
+# Skip free-threaded Python and Alpine Linux. Both can still build from source.
+skip = ["cp3*t-*", "*-musllinux_*"]
+test-requires = ["pytest"]
+# Clearing pythonpath makes this test the wheel, and not the source code
+test-command = "pytest -o pythonpath= {project}/tests"
 
 [tool.versioningit]
 default-version = "0.1.0+unknown"

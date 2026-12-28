@@ -29,6 +29,8 @@ This also removes the need for any kind of topology file to read/write an XTC fi
 pip install xtclib
 ```
 
+This downloads a prebuilt version, so you don't need a compiler. There are builds for Python 3.9 to 3.15 on macOS 11 or later (Apple Silicon and Intel) and on Linux (x86-64 and ARM, with glibc 2.28 or later, which covers most distributions since 2019). Anywhere else, `pip` builds it from source, which needs a C compiler.
+
 ### From GitHub (latest development version)
 
 ```bash
