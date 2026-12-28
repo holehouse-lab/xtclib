@@ -1,12 +1,8 @@
 # Builds and tests everything that goes on PyPI: wheels for macOS and Linux
 # (Intel and ARM), plus the source package. It doesn't upload anything to PyPI.
 #
-# To make a release:
-#   1. Push a version tag, e.g. `git tag v0.1.4` and then `git push origin v0.1.4`
-#   2. Wait for this to finish, then download "pypi-files" from the run's page
-#   3. Unzip it and run `uv publish pypi-files/*`
-#
-# To try it without making a release, use "Run workflow" on the Actions page.
+# This runs when you push a version tag (e.g. v0.1.4), or when you click "Run
+# workflow" on GitHub. See release_protocol.md for how to make a release.
 name: Build wheels
 
 on:
