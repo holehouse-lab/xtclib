@@ -40,7 +40,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = [
-    "pytest>=6.1.2",
+    "pytest>=7.0",
     "pytest-runner",
 ]
 
@@ -66,6 +66,8 @@ xtclib = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Test this copy of the code, even if another version of xtclib is installed
+pythonpath = ["."]
 
 [tool.versioningit]
 default-version = "0.1.0+unknown"

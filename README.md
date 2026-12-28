@@ -21,8 +21,7 @@ This also removes the need for any kind of topology file to read/write an XTC fi
 
 - **Read** XTC files frame-by-frame (iterator) or all-at-once into NumPy
   arrays.
-- **Write** XTC files with full compression, producing output that is
-  bit-identical to GROMACS.
+- **Write** XTC files with full compression, producing output that is bit-identical to GROMACS (see [Compatibility](#compatibility) for the one exception).
 - **Zero runtime dependencies** beyond NumPy — no GROMACS installation,
   no MDTraj, no MDAnalysis required.
 - Handles both small systems (intrinsically disordered proteins) and
@@ -111,7 +110,7 @@ write_xtc("copy.xtc", data["coords"],
           time=data["time"], step=data["step"], box=data["box"])
 ```
 
-The output file will be byte-identical to the input.
+If the input was written with the default precision of 1000, then the output file will be byte-identical to it. If it wasn't, pass the matching `precision` to `write_xtc()`, otherwise the coordinates get rounded again.
 
 ## API reference
 
@@ -147,6 +146,22 @@ Iterator-based reader.  Yields `XTCFrame` objects with attributes
 context manager.  Also provides a `read_all()` method that returns the
 same dict as `read_xtc()`.
 
+### When things go wrong
+
+`xtclib` raises an error rather than guessing, so you shouldn't ever get silently wrong numbers from bad input:
+
+| Problem | Error |
+|---|---|
+| File is truncated or corrupt | `IOError` |
+| File isn't an XTC file, has no frames, or the number of atoms changes | `ValueError` |
+| Coordinates are NaN, infinite, or too large for the precision | `ValueError` |
+| `time`, `step` or `box` doesn't match the number of frames | `ValueError` |
+| A `step` isn't a whole number, or doesn't fit in 32 bits | `ValueError` |
+
+`write_xtc()` checks everything before it opens the output file, so a mistake won't wipe out a file you already have.
+
+XTC files don't have a checksum, so if a file is damaged in a way that still looks valid, there's no way to tell.
+
 ## How XTC compression works
 
 The XTC format uses a lossy compression scheme for 3-D coordinates:
@@ -168,8 +183,7 @@ The XTC format uses a lossy compression scheme for 3-D coordinates:
    are swapped (O-H → H-O order) to make the deltas even smaller
    for water molecules.  This is reversed transparently on reading.
 
-The result is typically **10–20× smaller** than raw float arrays for
-solvated biomolecular systems.
+The result is typically around **3× smaller** than raw float arrays. For the two example files it's 3.3× (solvated lysozyme) and 2.5× (synuclein).
 
 ## Precision and lossy encoding
 
@@ -196,8 +210,11 @@ Files written by `xtclib` are fully compatible with:
 - **MDAnalysis** (`MDAnalysis.coordinates.XTC`)
 - Any tool that reads standard XTC (magic number 1995)
 
-This has been validated by round-trip testing: files written by `xtclib`
-produce byte-identical coordinate arrays when read back by MDTraj.
+This has been validated by round-trip testing: files written by `xtclib` give identical coordinates when they're read back by MDTraj.
+
+The files themselves are also byte-identical to the ones GROMACS writes, as long as at least one pair of consecutive atoms is within about 8 nm at a precision of 1000 (or 0.8 nm at 1e4, 0.08 nm at 1e5, and so on). Beyond that the GROMACS encoder can overflow, and what it writes depends on how it was compiled. The coordinates are still the same either way.
+
+**Files with 9 or fewer atoms:** `xtclib` 0.1.3 and earlier wrote these incorrectly, so nothing else could read them, and it couldn't read valid ones either. If you've got any of these files, you'll need to write them again.
 
 ## System size limits
 
@@ -206,9 +223,9 @@ frame sizes, which imposes the following limits:
 
 | Quantity | Limit |
 |---|---|
-| Atoms per frame | ~300 million (limited by 32-bit integer range) |
+| Atoms per frame | 298,261,617 (GROMACS uses a different format above this) |
 | Frames per file | Unlimited (sequential frames, no index) |
-| Coordinate range | ±2,147,483 nm at precision 1000 |
+| Coordinate range | 2,147,483 nm between the smallest and largest value at precision 1000 (GROMACS itself can only read up to 1,073,741 nm) |
 | Compressed frame size | ~2 GB per frame |
 
 ## Project structure
@@ -219,11 +236,13 @@ xtclib/
 │   ├── __init__.py        # Package entry point
 │   ├── reader.py          # XTCReader, read_xtc()
 │   ├── writer.py          # write_xtc()
+│   ├── _constants.py      # XTC format constants
 │   ├── _xtc_core.pyx      # Cython wrapper
 │   ├── xdr_xtc.c          # C compression/decompression
 │   └── xdr_xtc.h          # C header
 ├── tests/
-│   └── test_xtclib.py     # 21 tests (pytest)
+│   ├── test_xtclib.py     # Reading, writing and MDTraj compatibility
+│   └── test_robustness.py # Spec compliance, bad input and corrupt files
 ├── example/
 │   ├── synuclein_STARLING.xtc   # 140-atom IDP, 400 frames
 │   ├── synuclein_STARLING.pdb   # Reference structure
@@ -246,6 +265,9 @@ The test suite validates:
 - PDB cross-validation (atom count, first-frame coordinates)
 - MDTraj compatibility (our written files read back identically)
 - Compression of synthetic/random coordinate data
+- Files with 9 or fewer atoms, checked against the GROMACS layout
+- Rounding that matches GROMACS at high precision
+- Clear errors for invalid arguments, and for truncated or corrupt files
 
 ## License
 

@@ -3,12 +3,123 @@ Pure-Python XTC file reader that delegates coordinate decompression
 to the compiled Cython/C extension.
 """
 
-import struct
-import numpy as np
-from xtclib._xtc_core import decompress_coords, compress_coords
+from __future__ import annotations
 
-# XTC magic number (GROMACS classic format)
-XTC_MAGIC = 1995
+import os
+import struct
+from typing import Any, BinaryIO, Iterator
+
+import numpy as np
+
+from xtclib._constants import (
+    MAX_ATOMS,
+    MAX_UNCOMPRESSED_ATOMS,
+    XTC_MAGIC,
+    XTC_MAGIC_64BIT,
+)
+from xtclib._xtc_core import decompress_coords
+
+# Every XTC value is big-endian. These cover the fixed-size parts of a frame.
+FRAME_HEADER = struct.Struct(">3if")  # magic, natoms, step, time
+BOX = struct.Struct(">9f")
+ATOM_COUNT = struct.Struct(">i")
+# precision, minint[3], maxint[3], smallidx, compressed size
+COMPRESSION_HEADER = struct.Struct(">f3i3iii")
+
+BYTES_PER_COORDINATE = 4
+
+
+def _read_exactly(fp: BinaryIO, nbytes: int, description: str) -> bytes:
+    """
+    Read exactly ``nbytes`` from a file, or raise if it ends early.
+
+    Parameters
+    ----------
+    fp : file object
+        Binary file handle open for reading.
+    nbytes : int
+        Number of bytes to read.
+    description : str
+        What's being read, for the error message.
+
+    Returns
+    -------
+    raw : bytes
+        The bytes that were read, always of length ``nbytes``.
+
+    Raises
+    ------
+    IOError
+        If the file ends before ``nbytes`` could be read.
+    """
+    raw = fp.read(nbytes)
+    if len(raw) < nbytes:
+        raise IOError(
+            f"Truncated XTC file: expected {nbytes} bytes of {description} "
+            f"but only found {len(raw)}"
+        )
+    return raw
+
+
+def _read_uncompressed_coords(fp: BinaryIO, natoms: int) -> np.ndarray:
+    """
+    Read the coordinates of a small frame, which are stored as plain floats.
+
+    Parameters
+    ----------
+    fp : file object
+        Binary file handle, just after the second atom count.
+    natoms : int
+        Number of atoms in the frame.
+
+    Returns
+    -------
+    coords : ndarray, shape (natoms, 3), dtype float32
+        Coordinates in nm.
+
+    Raises
+    ------
+    IOError
+        If the file is truncated.
+    """
+    raw = _read_exactly(fp, natoms * 3 * BYTES_PER_COORDINATE, "coordinates")
+    return np.frombuffer(raw, dtype=">f4").astype(np.float32).reshape(natoms, 3)
+
+
+def _read_compressed_coords(fp: BinaryIO, natoms: int) -> np.ndarray:
+    """
+    Read and decompress the coordinates of a compressed frame.
+
+    Parameters
+    ----------
+    fp : file object
+        Binary file handle, just after the second atom count.
+    natoms : int
+        Number of atoms in the frame.
+
+    Returns
+    -------
+    coords : ndarray, shape (natoms, 3), dtype float32
+        Coordinates in nm.
+
+    Raises
+    ------
+    IOError
+        If the file is truncated or the compressed data is corrupt.
+    """
+    raw_header = _read_exactly(fp, COMPRESSION_HEADER.size, "compression header")
+    precision, *bounds, smallidx, compressed_size = COMPRESSION_HEADER.unpack(raw_header)
+    if compressed_size <= 0:
+        raise IOError(f"Corrupt XTC frame: compressed size is {compressed_size} bytes")
+
+    compressed = _read_exactly(fp, compressed_size, "compressed coordinates")
+    # XDR pads all data to a multiple of 4 bytes
+    _read_exactly(fp, -compressed_size % 4, "padding")
+
+    try:
+        return decompress_coords(compressed, natoms, *bounds, smallidx, precision)
+    except RuntimeError as error:
+        raise IOError(f"Corrupt XTC frame: {error}") from error
 
 
 class XTCFrame:
@@ -48,14 +159,23 @@ class XTCFrame:
 
     __slots__ = ("step", "time", "box", "coords", "natoms")
 
-    def __init__(self, step, time, box, coords, natoms):
+    def __init__(
+        self,
+        step: int,
+        time: float,
+        box: np.ndarray,
+        coords: np.ndarray,
+        natoms: int,
+    ) -> None:
+        """Store the frame data. See the class docstring for the parameters."""
         self.step = step
         self.time = time
         self.box = box
         self.coords = coords
         self.natoms = natoms
 
-    def __repr__(self):
+    def __repr__(self) -> str:
+        """Return a one-line summary with the step, time and atom count."""
         return (f"XTCFrame(step={self.step}, time={self.time:.1f}, "
                 f"natoms={self.natoms})")
 
@@ -76,13 +196,15 @@ class XTCReader:
     Notes
     -----
     * The reader supports the GROMACS "classic" XTC format (magic number
-      1995).  Files written by any standard GROMACS version are
-      compatible.
+      1995), which every version of GROMACS uses for systems of up to
+      298,261,617 atoms.  Bigger systems use a newer format (magic number
+      2023) that isn't supported.
     * Frames with 9 or fewer atoms are stored as raw floats (no
       compression); the reader handles both cases transparently.
     * The file is opened in binary mode.  If used as a context manager
       the file is closed on exit; if iterated directly without ``with``,
-      the file is opened and closed around the iteration automatically.
+      each iteration opens (and closes) the file for itself, so several
+      can safely run at once.
     * XTC is a *lossy* format: coordinates are stored as integers scaled
       by a precision factor (typically 1000).  This means the effective
       resolution is 0.001 nm (1 pm).
@@ -109,19 +231,22 @@ class XTCReader:
     (400, 140, 3)
     """
 
-    def __init__(self, filename):
+    def __init__(self, filename: str | os.PathLike[str]) -> None:
+        """Remember the filename. The file isn't opened until it's needed."""
         self.filename = filename
-        self._fp = None
+        self._fp: BinaryIO | None = None
 
     # ------------------------------------------------------------------
     # Context manager
     # ------------------------------------------------------------------
 
-    def __enter__(self):
+    def __enter__(self) -> XTCReader:
+        """Open the file and return the reader."""
         self._fp = open(self.filename, "rb")
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: Any) -> None:
+        """Close the file. Any exception is passed on to the caller."""
         if self._fp is not None:
             self._fp.close()
             self._fp = None
@@ -130,32 +255,59 @@ class XTCReader:
     # Iterator
     # ------------------------------------------------------------------
 
-    def __iter__(self):
-        own_fp = self._fp is None
-        if own_fp:
-            self._fp = open(self.filename, "rb")
-        try:
-            while True:
-                frame = self._read_frame()
-                if frame is None:
-                    break
-                yield frame
-        finally:
-            if own_fp:
-                self._fp.close()
-                self._fp = None
+    def __iter__(self) -> Iterator[XTCFrame]:
+        """
+        Iterate over the frames in the file.
+
+        Inside a ``with`` block this carries on from the current position
+        in the file.  Otherwise it opens the file and starts from the
+        first frame.
+
+        Yields
+        ------
+        frame : XTCFrame
+            The next frame in the trajectory.
+        """
+        if self._fp is not None:
+            yield from self._iterate_frames(self._fp)
+            return
+        with open(self.filename, "rb") as fp:
+            yield from self._iterate_frames(fp)
+
+    def _iterate_frames(self, fp: BinaryIO) -> Iterator[XTCFrame]:
+        """
+        Yield frames from an open file until it ends.
+
+        Parameters
+        ----------
+        fp : file object
+            Binary file handle positioned at the start of a frame.
+
+        Yields
+        ------
+        frame : XTCFrame
+            The next frame in the trajectory.
+        """
+        while True:
+            frame = self._read_frame(fp)
+            if frame is None:
+                return
+            yield frame
 
     # ------------------------------------------------------------------
     # Read all frames at once
     # ------------------------------------------------------------------
 
-    def read_all(self):
+    def read_all(self) -> dict[str, Any]:
         """
         Read every frame and return consolidated NumPy arrays.
 
         This loads the entire trajectory into memory at once.  For very
         large trajectories where memory is a concern, iterate over the
         reader frame-by-frame instead.
+
+        This always reads the whole file from the start, even if you've
+        already iterated over some of the frames.
 
         Returns
         -------
@@ -176,7 +328,8 @@ class XTCReader:
         Raises
         ------
         ValueError
-            If the file contains no frames.
+            If the file contains no frames, isn't an XTC file, or if the
+            number of atoms changes part-way through.
         IOError
             If the file is truncated or corrupt.
 
@@ -189,11 +342,21 @@ class XTCReader:
         >>> data["time"][[0, -1]]
         array([  0., 399.], dtype=float32)
         """
-        frames = list(self)
+        with open(self.filename, "rb") as fp:
+            frames = list(self._iterate_frames(fp))
         if not frames:
             raise ValueError("No frames found in file")
+
         natoms = frames[0].natoms
         nframes = len(frames)
+        for i, frame in enumerate(frames):
+            if frame.natoms != natoms:
+                raise ValueError(
+                    f"Can't combine frames with different numbers of atoms: frame 0 "
+                    f"has {natoms} but frame {i} has {frame.natoms}. Use XTCReader to "
+                    f"read them one at a time."
+                )
+
         coords = np.empty((nframes, natoms, 3), dtype=np.float32)
         times = np.empty(nframes, dtype=np.float32)
         steps = np.empty(nframes, dtype=np.int32)
@@ -215,71 +378,68 @@ class XTCReader:
     # Internal: read one frame
     # ------------------------------------------------------------------
 
-    def _read_frame(self):
-        fp = self._fp
+    def _read_frame(self, fp: BinaryIO) -> XTCFrame | None:
+        """
+        Read the next frame.
 
-        # --- header: magic(4) + natoms(4) + step(4) + time(4) = 16 bytes ---
-        hdr = fp.read(16)
-        if len(hdr) == 0:
-            return None  # EOF
-        if len(hdr) < 16:
-            raise IOError("Truncated XTC header")
+        Parameters
+        ----------
+        fp : file object
+            Binary file handle positioned at the start of a frame.
 
-        magic, natoms, step = struct.unpack(">3i", hdr[:12])
-        (time_val,) = struct.unpack(">f", hdr[12:16])
+        Returns
+        -------
+        frame : XTCFrame or None
+            The frame, or ``None`` if we're at the end of the file.
 
+        Raises
+        ------
+        ValueError
+            If this isn't an XTC frame, or the two atom counts differ.
+        IOError
+            If the file is truncated or corrupt.
+        """
+        raw_header = fp.read(FRAME_HEADER.size)
+        if not raw_header:
+            return None
+        if len(raw_header) < FRAME_HEADER.size:
+            raise IOError("Truncated XTC file: it ends part-way through a frame header")
+
+        magic, natoms, step, time = FRAME_HEADER.unpack(raw_header)
+        if magic == XTC_MAGIC_64BIT:
+            raise ValueError(
+                f"This file uses the 64-bit XTC format (magic number {magic}), which "
+                f"isn't supported"
+            )
         if magic != XTC_MAGIC:
             raise ValueError(f"Bad XTC magic: {magic:#x} (expected {XTC_MAGIC:#x})")
+        if not 1 <= natoms <= MAX_ATOMS:
+            raise IOError(f"Corrupt XTC frame: header says there are {natoms} atoms")
 
-        # --- box: 9 floats = 36 bytes ---
-        box_raw = fp.read(36)
-        if len(box_raw) < 36:
-            raise IOError("Truncated box data")
-        box = np.array(struct.unpack(">9f", box_raw), dtype=np.float32).reshape(3, 3)
+        raw_box = _read_exactly(fp, BOX.size, "box vectors")
+        box = np.array(BOX.unpack(raw_box), dtype=np.float32).reshape(3, 3)
 
-        # --- For <= 9 atoms the coords are stored uncompressed ---
-        if natoms <= 9:
-            raw = fp.read(natoms * 3 * 4)
-            coords = np.array(
-                struct.unpack(f">{natoms * 3}f", raw), dtype=np.float32
-            ).reshape(natoms, 3)
-            return XTCFrame(step, time_val, box, coords, natoms)
+        # The coordinate block repeats the atom count, whatever the frame size
+        raw_count = _read_exactly(fp, ATOM_COUNT.size, "atom count")
+        (coordinate_natoms,) = ATOM_COUNT.unpack(raw_count)
+        if coordinate_natoms != natoms:
+            message = "Atom count mismatch in XTC frame"
+            if natoms <= MAX_UNCOMPRESSED_ATOMS:
+                message += (
+                    f". If this file was written by xtclib 0.1.3 or earlier, then a bug "
+                    f"meant that frames with {MAX_UNCOMPRESSED_ATOMS} or fewer atoms "
+                    f"weren't valid XTC, and the file needs to be written again"
+                )
+            raise ValueError(message)
 
-        # --- Compressed frame ------------------------------------------
-        # natoms(4) + precision(4)
-        (natoms2,) = struct.unpack(">i", fp.read(4))
-        (precision,) = struct.unpack(">f", fp.read(4))
-        if natoms2 != natoms:
-            raise ValueError("Atom count mismatch in XTC frame")
-
-        # minint[3], maxint[3]
-        minint = struct.unpack(">3i", fp.read(12))
-        maxint = struct.unpack(">3i", fp.read(12))
-
-        # smallidx, compressed size
-        (smallidx,) = struct.unpack(">i", fp.read(4))
-        (comp_size,) = struct.unpack(">i", fp.read(4))
-
-        # Read compressed payload (XDR opaque: 4-byte aligned)
-        comp_data = fp.read(comp_size)
-        if len(comp_data) < comp_size:
-            raise IOError("Truncated compressed data")
-        pad = (4 - comp_size % 4) % 4
-        if pad:
-            fp.read(pad)
-
-        # Decompress via the C extension
-        coords = decompress_coords(
-            comp_data, natoms,
-            minint[0], minint[1], minint[2],
-            maxint[0], maxint[1], maxint[2],
-            smallidx, precision,
-        )
-
-        return XTCFrame(step, time_val, box, coords, natoms)
+        if natoms <= MAX_UNCOMPRESSED_ATOMS:
+            coords = _read_uncompressed_coords(fp, natoms)
+        else:
+            coords = _read_compressed_coords(fp, natoms)
+        return XTCFrame(step, time, box, coords, natoms)
 
 
-def read_xtc(filename):
+def read_xtc(filename: str | os.PathLike[str]) -> dict[str, Any]:
     """
     Read an entire XTC trajectory file into NumPy arrays.
 
@@ -310,7 +470,8 @@ def read_xtc(filename):
     Raises
     ------
     ValueError
-        If the file contains no frames or has bad magic bytes.
+        If the file contains no frames, isn't an XTC file, or if the
+        number of atoms changes part-way through.
     IOError
         If the file is truncated or corrupt.
 

@@ -9,11 +9,25 @@
 #ifndef XDR_XTC_H
 #define XDR_XTC_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Return codes.  Anything other than XTC_OK means the output buffers
+   must not be used. */
+#define XTC_OK            0  /**< Success. */
+#define XTC_ERR_ARGUMENT -1  /**< Bad natoms or precision. */
+#define XTC_ERR_MEMORY   -2  /**< Allocation failure. */
+#define XTC_ERR_CORRUPT  -3  /**< Header or payload is not valid XTC data. */
+#define XTC_ERR_RANGE    -4  /**< Coordinates are not finite or too large. */
+#define XTC_ERR_OVERFLOW -5  /**< Output buffer is too small. */
+
+/** Most bytes that xtc_3d_compress() can need per atom.  The worst case is
+ *  3 * 31 bits for the coordinates plus 6 flag bits, so 99 bits. */
+#define XTC_MAX_BYTES_PER_ATOM 13
 
 /**
  * Decompress one frame of XTC-compressed 3-D coordinate data.
@@ -32,6 +46,9 @@ extern "C" {
  * first two atoms are swapped internally (H-O vs O-H order) to
  * minimise delta magnitudes.  This swap is reversed during decoding.
  *
+ * It's safe to call this on untrusted data.  All reads and writes are
+ * bounds checked, and every decoded atom must be inside minint/maxint.
+ *
  * @param buf         Compressed payload bytes.  This is the raw
  *                    coordinate data extracted from the XTC frame,
  *                    *after* the header fields (magic, natoms, step,
@@ -42,7 +59,7 @@ extern "C" {
  * @param precision   Precision factor from the frame header (typically
  *                    1000.0).  Decompressed integer coordinates are
  *                    divided by this value to yield floats in nm.
- *                    Must not be zero.
+ *                    Must be positive and finite.
  * @param minint      Minimum integer coordinate values [x, y, z],
  *                    read from the frame header.  Defines the lower
  *                    bound of the full-range encoding.
@@ -56,10 +73,9 @@ extern "C" {
  *                    written in [x0,y0,z0, x1,y1,z1, ...] order,
  *                    in nanometres.
  *
- * @return  0 on success, -1 on error (bad natoms, zero precision, or
- *          allocation failure).
+ * @return  XTC_OK, XTC_ERR_ARGUMENT or XTC_ERR_CORRUPT.
  */
-int xtc_3d_decompress(const unsigned char *buf, int buf_len,
+int xtc_3d_decompress(const unsigned char *buf, size_t buf_len,
                        int natoms, float precision,
                        const int minint[3], const int maxint[3],
                        int smallidx,
@@ -89,10 +105,10 @@ int xtc_3d_decompress(const unsigned char *buf, int buf_len,
  * @param precision    Precision factor (typically 1000.0).  Coordinates
  *                     are multiplied by this before rounding.  Higher
  *                     values yield better accuracy but larger output.
- *                     Must not be zero.
+ *                     Must be positive and finite.
  * @param out_buf      Caller-allocated output buffer for the compressed
- *                     payload.  A safe size is natoms * 12 + 1024
- *                     bytes.
+ *                     payload.  natoms * XTC_MAX_BYTES_PER_ATOM bytes is
+ *                     always enough.
  * @param out_buf_cap  Capacity of @p out_buf in bytes.
  * @param out_len      (output) Actual number of bytes written to
  *                     @p out_buf.
@@ -104,11 +120,11 @@ int xtc_3d_decompress(const unsigned char *buf, int buf_len,
  *                     table.  Must be written into the XTC frame
  *                     header.
  *
- * @return  0 on success, -1 on error (bad natoms, zero precision, or
- *          allocation failure).
+ * @return  XTC_OK, XTC_ERR_ARGUMENT, XTC_ERR_MEMORY, XTC_ERR_RANGE or
+ *          XTC_ERR_OVERFLOW.
  */
 int xtc_3d_compress(const float *coords, int natoms, float precision,
-                     unsigned char *out_buf, int out_buf_cap, int *out_len,
+                     unsigned char *out_buf, size_t out_buf_cap, size_t *out_len,
                      int out_minint[3], int out_maxint[3], int *out_smallidx);
 
 #ifdef __cplusplus

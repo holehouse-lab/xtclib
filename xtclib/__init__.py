@@ -31,6 +31,8 @@ Write a trajectory:
 from .reader import XTCReader, read_xtc
 from .writer import write_xtc
 
+__all__ = ["XTCReader", "read_xtc", "write_xtc", "__version__"]
+
 try:
     from ._version import __version__
 except ImportError:
